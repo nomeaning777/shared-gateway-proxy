@@ -1,0 +1,23 @@
+[tools]
+go = "1.27.5"
+golangci-lint = "2.16.0"
+
+[tasks.build]
+description = "Build the binary"
+run = "go build -o bin/shared-gateway-proxy ./cmd/shared-gateway-proxy"
+
+[tasks.test]
+description = "Run tests"
+run = "go test -race ./..."
+
+[tasks.lint]
+description = "Run golangci-lint"
+run = "golangci-lint run"
+
+[tasks.fmt]
+description = "Format code"
+run = "golangci-lint fmt"
+
+[tasks.tidy]
+description = "Run go mod tidy"
+run = "go mod tidy"
