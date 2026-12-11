@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"crypto/tls"
@@ -373,27 +374,36 @@ func TestOnlyWebSocketUpgradeIsRelayed(t *testing.T) {
 		name    string
 		method  string
 		headers []string
+		// version defaults to HTTP/1.1.
+		version string
 	}{
-		{"h2c", "GET", []string{"Connection: Upgrade, HTTP2-Settings", "Upgrade: h2c", "HTTP2-Settings: AAMAAABkAAQAoAAAAAIAAAAA"}},
-		{"tls", "GET", []string{"Connection: Upgrade", "Upgrade: TLS/1.3"}},
-		{"unknown protocol", "GET", []string{"Connection: Upgrade", "Upgrade: tunnel"}},
-		{"websocket then another", "GET", []string{"Connection: Upgrade", "Upgrade: websocket, h2c"}},
-		{"another then websocket", "GET", []string{"Connection: Upgrade", "Upgrade: h2c, websocket"}},
-		{"two upgrade headers", "GET", []string{"Connection: Upgrade", "Upgrade: websocket", "Upgrade: h2c"}},
-		{"websocket twice", "GET", []string{"Connection: Upgrade", "Upgrade: websocket", "Upgrade: websocket"}},
-		{"websocket with version", "GET", []string{"Connection: Upgrade", "Upgrade: websocket/13"}},
-		{"upgrade without connection token", "GET", []string{"Upgrade: h2c"}},
-		{"connection token without upgrade", "GET", []string{"Connection: Upgrade"}},
-		{"connection token among others", "GET", []string{"Connection: keep-alive, UPGRADE", "Upgrade: tunnel"}},
-		{"empty upgrade", "GET", []string{"Connection: Upgrade", "Upgrade:"}},
-		{"websocket by post", "POST", []string{"Connection: Upgrade", "Upgrade: websocket", "Content-Length: 0"}},
+		{name: "websocket over http/1.0", method: "GET", version: "HTTP/1.0",
+			headers: []string{"Connection: Upgrade", "Upgrade: websocket"}},
+		{name: "websocket without connection token", method: "GET", headers: []string{"Upgrade: websocket"}},
+		{name: "websocket with another connection token", method: "GET",
+			headers: []string{"Connection: keep-alive", "Upgrade: websocket"}},
+		{name: "h2c", method: "GET", headers: []string{"Connection: Upgrade, HTTP2-Settings", "Upgrade: h2c", "HTTP2-Settings: AAMAAABkAAQAoAAAAAIAAAAA"}},
+		{name: "tls", method: "GET", headers: []string{"Connection: Upgrade", "Upgrade: TLS/1.3"}},
+		{name: "unknown protocol", method: "GET", headers: []string{"Connection: Upgrade", "Upgrade: tunnel"}},
+		{name: "websocket then another", method: "GET", headers: []string{"Connection: Upgrade", "Upgrade: websocket, h2c"}},
+		{name: "another then websocket", method: "GET", headers: []string{"Connection: Upgrade", "Upgrade: h2c, websocket"}},
+		{name: "two upgrade headers", method: "GET", headers: []string{"Connection: Upgrade", "Upgrade: websocket", "Upgrade: h2c"}},
+		{name: "websocket twice", method: "GET", headers: []string{"Connection: Upgrade", "Upgrade: websocket", "Upgrade: websocket"}},
+		{name: "websocket with version", method: "GET", headers: []string{"Connection: Upgrade", "Upgrade: websocket/13"}},
+		{name: "upgrade without connection token", method: "GET", headers: []string{"Upgrade: h2c"}},
+		{name: "connection token without upgrade", method: "GET", headers: []string{"Connection: Upgrade"}},
+		{name: "connection token among others", method: "GET", headers: []string{"Connection: keep-alive, UPGRADE", "Upgrade: tunnel"}},
+		{name: "empty upgrade", method: "GET", headers: []string{"Connection: Upgrade", "Upgrade:"}},
+		{name: "websocket by post", method: "POST", headers: []string{"Connection: Upgrade", "Upgrade: websocket", "Content-Length: 0"}},
 	}
 	for _, mode := range []Mode{ModeEnforce, ModeLogOnly} {
 		t.Run(string(mode), func(t *testing.T) {
 			t.Parallel()
 			h := newHarness(t, harnessOpts{mode: mode, whoIs: grantHosts("*")}, switchingUpstream())
 			for _, tt := range refused {
-				raw := tt.method + " / HTTP/1.1\r\nHost: " + hostAllowed + "\r\n" + strings.Join(tt.headers, "\r\n") + "\r\n\r\n"
+				version := cmp.Or(tt.version, "HTTP/1.1")
+				raw := tt.method + " / " + version + "\r\nHost: " + hostAllowed + "\r\n" +
+					strings.Join(tt.headers, "\r\n") + "\r\n\r\n"
 				if status := rawHTTP1(t, h, raw).StatusCode; status != http.StatusBadRequest {
 					t.Errorf("%s: status %d, want 400", tt.name, status)
 				}

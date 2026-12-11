@@ -171,7 +171,9 @@ func relayable(r *http.Request) bool {
 }
 
 // upgradeAllowed reports whether the request either asks for no protocol
-// switch or asks for exactly a WebSocket over HTTP/1.1.
+// switch or is a complete WebSocket handshake: HTTP/1.1, GET, the upgrade
+// token in Connection and a single Upgrade header naming websocket. A request
+// that carries only some of that is refused, not relayed as an ordinary one.
 //
 // After a switch the connection carries bytes the proxy no longer reads, so
 // no later request on it would be authorized. A WebSocket stays within the
@@ -180,10 +182,11 @@ func relayable(r *http.Request) bool {
 // the upstream.
 func upgradeAllowed(r *http.Request) bool {
 	upgrades := r.Header.Values(headerUpgrade)
-	if len(upgrades) == 0 && !hasToken(r.Header.Values(headerConnection), tokenUpgrade) {
+	connectionUpgrade := hasToken(r.Header.Values(headerConnection), tokenUpgrade)
+	if len(upgrades) == 0 && !connectionUpgrade {
 		return true
 	}
-	return r.ProtoMajor == 1 && r.Method == http.MethodGet &&
+	return r.ProtoMajor == 1 && r.ProtoMinor == 1 && r.Method == http.MethodGet && connectionUpgrade &&
 		len(upgrades) == 1 && strings.EqualFold(upgrades[0], protocolWebSocket)
 }
 
