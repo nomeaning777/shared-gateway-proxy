@@ -147,6 +147,12 @@ func (c *config) validate() error {
 	if c.udpPort > uint(^uint16(0)) {
 		return fmt.Errorf("%w: -udp-port: %d is not a port", errBadFlag, c.udpPort)
 	}
+	if c.certReloadInterval <= 0 {
+		return fmt.Errorf("%w: -cert-reload-interval: %s is not a positive duration", errBadFlag, c.certReloadInterval)
+	}
+	if c.shutdownTimeout < 0 {
+		return fmt.Errorf("%w: -shutdown-timeout: %s is negative", errBadFlag, c.shutdownTimeout)
+	}
 	for tag := range strings.SplitSeq(c.advertiseTags, ",") {
 		if tag = strings.TrimSpace(tag); tag != "" {
 			c.tags = append(c.tags, tag)

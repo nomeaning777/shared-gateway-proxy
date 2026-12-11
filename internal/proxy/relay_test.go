@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/net/http2/hpack"
 	"golang.org/x/net/websocket"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -342,5 +343,93 @@ func TestNoTimeoutsThatCutLongRequests(t *testing.T) {
 	tr := NewTransport("127.0.0.1:1", nil)
 	if tr.ResponseHeaderTimeout != 0 {
 		t.Errorf("ResponseHeaderTimeout = %v, want none", tr.ResponseHeaderTimeout)
+	}
+}
+
+// switchingUpstream agrees to every protocol switch it is asked for, the way
+// a permissive gateway might.
+func switchingUpstream() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		proto := r.Header.Get("Upgrade")
+		if proto == "" {
+			_, _ = w.Write([]byte("upstream ok\n"))
+			return
+		}
+		conn, _, err := http.NewResponseController(w).Hijack()
+		if err != nil {
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		_, _ = fmt.Fprintf(conn, "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: %s\r\n\r\n", proto)
+	})
+}
+
+// Only a WebSocket may switch protocols. After any switch the proxy relays
+// bytes it does not read, so another protocol could carry requests for hosts
+// that were never authorized.
+func TestOnlyWebSocketUpgradeIsRelayed(t *testing.T) {
+	t.Parallel()
+	refused := []struct {
+		name    string
+		method  string
+		headers []string
+	}{
+		{"h2c", "GET", []string{"Connection: Upgrade, HTTP2-Settings", "Upgrade: h2c", "HTTP2-Settings: AAMAAABkAAQAoAAAAAIAAAAA"}},
+		{"tls", "GET", []string{"Connection: Upgrade", "Upgrade: TLS/1.3"}},
+		{"unknown protocol", "GET", []string{"Connection: Upgrade", "Upgrade: tunnel"}},
+		{"websocket then another", "GET", []string{"Connection: Upgrade", "Upgrade: websocket, h2c"}},
+		{"another then websocket", "GET", []string{"Connection: Upgrade", "Upgrade: h2c, websocket"}},
+		{"two upgrade headers", "GET", []string{"Connection: Upgrade", "Upgrade: websocket", "Upgrade: h2c"}},
+		{"websocket twice", "GET", []string{"Connection: Upgrade", "Upgrade: websocket", "Upgrade: websocket"}},
+		{"websocket with version", "GET", []string{"Connection: Upgrade", "Upgrade: websocket/13"}},
+		{"upgrade without connection token", "GET", []string{"Upgrade: h2c"}},
+		{"connection token without upgrade", "GET", []string{"Connection: Upgrade"}},
+		{"connection token among others", "GET", []string{"Connection: keep-alive, UPGRADE", "Upgrade: tunnel"}},
+		{"empty upgrade", "GET", []string{"Connection: Upgrade", "Upgrade:"}},
+		{"websocket by post", "POST", []string{"Connection: Upgrade", "Upgrade: websocket", "Content-Length: 0"}},
+	}
+	for _, mode := range []Mode{ModeEnforce, ModeLogOnly} {
+		t.Run(string(mode), func(t *testing.T) {
+			t.Parallel()
+			h := newHarness(t, harnessOpts{mode: mode, whoIs: grantHosts("*")}, switchingUpstream())
+			for _, tt := range refused {
+				raw := tt.method + " / HTTP/1.1\r\nHost: " + hostAllowed + "\r\n" + strings.Join(tt.headers, "\r\n") + "\r\n\r\n"
+				if status := rawHTTP1(t, h, raw).StatusCode; status != http.StatusBadRequest {
+					t.Errorf("%s: status %d, want 400", tt.name, status)
+				}
+			}
+			if hits := h.upstream.seen(); len(hits) != 0 {
+				t.Errorf("upstream saw %d requests, want 0; first: %+v", len(hits), hits[0])
+			}
+			if got := h.count(decisionReject, reasonUnsupportedUpgrade); got != float64(len(refused)) {
+				t.Errorf("reject counter = %v, want %d", got, len(refused))
+			}
+
+			// The same header over HTTP/2 is not a WebSocket either.
+			resp := http2Exchange(t, h, hostAllowed, []hpack.HeaderField{
+				{Name: ":method", Value: http.MethodGet},
+				{Name: ":scheme", Value: "https"},
+				{Name: ":authority", Value: hostAllowed},
+				{Name: ":path", Value: "/"},
+				{Name: "upgrade", Value: "websocket"},
+			})
+			if resp[":status"] == "200" || resp[":status"] == "101" {
+				t.Errorf("HTTP/2 request with an upgrade header: status %s", resp[":status"])
+			}
+			if n := len(h.upstream.seen()); n != 0 {
+				t.Errorf("upstream saw %d requests after the HTTP/2 attempt, want 0", n)
+			}
+
+			// A WebSocket, in any spelling, is relayed and switched.
+			for _, spelling := range []string{"websocket", "WebSocket"} {
+				raw := "GET /ws HTTP/1.1\r\nHost: " + hostAllowed + "\r\nConnection: keep-alive, Upgrade\r\nUpgrade: " + spelling + "\r\n\r\n"
+				if status := rawHTTP1(t, h, raw).StatusCode; status != http.StatusSwitchingProtocols {
+					t.Errorf("Upgrade: %s: status %d, want 101", spelling, status)
+				}
+			}
+			if n := len(h.upstream.seen()); n != 2 {
+				t.Errorf("upstream saw %d requests, want the 2 WebSocket handshakes", n)
+			}
+		})
 	}
 }

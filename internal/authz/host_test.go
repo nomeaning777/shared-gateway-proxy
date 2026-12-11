@@ -22,7 +22,31 @@ func TestNormalizeHost(t *testing.T) {
 		{in: "IMMICH.hoge.cc.:443", want: "immich.hoge.cc"},
 		{in: "my_app-1.hoge.cc", want: "my_app-1.hoge.cc"},
 		{in: "localhost", want: "localhost"},
-		{in: "10.43.1.10", want: "10.43.1.10"},
+		{in: "immich.hoge.cc:1", want: "immich.hoge.cc"},
+		{in: "immich.hoge.cc:65535", want: "immich.hoge.cc"},
+		{in: "1password.hoge.cc", want: "1password.hoge.cc"},
+		{in: "10.43.1.10.hoge.cc", want: "10.43.1.10.hoge.cc"},
+		// IP literals, and names a resolver could read as one.
+		{in: "10.43.1.10", wantErr: true},
+		{in: "10.43.1.10:443", wantErr: true},
+		{in: "10.43.1.10.", wantErr: true},
+		{in: "127.1", wantErr: true},
+		{in: "2130706433", wantErr: true},
+		{in: "0x7f000001", wantErr: true},
+		{in: "0x7f.0.0.1", wantErr: true},
+		{in: "immich.hoge.123", wantErr: true},
+		{in: "immich.hoge.0x1", wantErr: true},
+		// Ports that are not port numbers.
+		{in: "immich.hoge.cc:", wantErr: true},
+		{in: "immich.hoge.cc:0", wantErr: true},
+		{in: "immich.hoge.cc:65536", wantErr: true},
+		{in: "immich.hoge.cc:99999999999999999999", wantErr: true},
+		{in: "immich.hoge.cc:https", wantErr: true},
+		{in: "immich.hoge.cc:+443", wantErr: true},
+		{in: "immich.hoge.cc:-1", wantErr: true},
+		{in: "immich.hoge.cc: 443", wantErr: true},
+		{in: "immich.hoge.cc:443 ", wantErr: true},
+		{in: "immich.hoge.cc:4a3", wantErr: true},
 		{in: "", wantErr: true},
 		{in: ".", wantErr: true},
 		{in: ":443", wantErr: true},
@@ -127,7 +151,7 @@ func TestHostSetRejectsUnsupportedPatterns(t *testing.T) {
 	for _, p := range []string{
 		"", "*.", "**", "*.*", "*.*.hoge.cc", "immich.*.cc", "immich.hoge.*", "*hoge.cc", "im*.hoge.cc",
 		"*.hoge.cc.", "immich.hoge.cc.", "immich.hoge.cc:443", "https://immich.hoge.cc", "immich.hoge.cc/",
-		".hoge.cc", "?", "immich hoge.cc",
+		".hoge.cc", "?", "immich hoge.cc", "10.43.1.10", "*.1.10", "*.10", "0x7f.0.0.1",
 	} {
 		var set HostSet
 		if err := set.Add(p); !errors.Is(err, ErrInvalidPattern) {

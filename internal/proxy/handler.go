@@ -48,6 +48,13 @@ const (
 	reasonInvalidRequest = "invalid_request"
 	reasonInvalidSource  = "invalid_source"
 
+	reasonUnsupportedUpgrade = "unsupported_upgrade"
+
+	headerConnection  = "Connection"
+	headerUpgrade     = "Upgrade"
+	tokenUpgrade      = "upgrade"
+	protocolWebSocket = "websocket"
+
 	schemeHTTPS = "https"
 )
 
@@ -118,6 +125,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.reject(w, r, http.StatusBadRequest, reasonInvalidRequest)
 		return
 	}
+	if !upgradeAllowed(r) {
+		h.reject(w, r, http.StatusBadRequest, reasonUnsupportedUpgrade)
+		return
+	}
 	host, err := authz.NormalizeHost(r.Host)
 	if err != nil {
 		h.reject(w, r, http.StatusBadRequest, reasonInvalidHost)
@@ -157,6 +168,36 @@ func sourceAddr(r *http.Request) (netip.Addr, error) {
 // that could be passed on unchanged.
 func relayable(r *http.Request) bool {
 	return r.Method != http.MethodConnect && r.URL.Opaque == "" && strings.HasPrefix(r.URL.Path, "/")
+}
+
+// upgradeAllowed reports whether the request either asks for no protocol
+// switch or asks for exactly a WebSocket over HTTP/1.1.
+//
+// After a switch the connection carries bytes the proxy no longer reads, so
+// no later request on it would be authorized. A WebSocket stays within the
+// one request that was authorized; any other protocol, or a list of them,
+// could hand the client something else and is refused before it can reach
+// the upstream.
+func upgradeAllowed(r *http.Request) bool {
+	upgrades := r.Header.Values(headerUpgrade)
+	if len(upgrades) == 0 && !hasToken(r.Header.Values(headerConnection), tokenUpgrade) {
+		return true
+	}
+	return r.ProtoMajor == 1 && r.Method == http.MethodGet &&
+		len(upgrades) == 1 && strings.EqualFold(upgrades[0], protocolWebSocket)
+}
+
+// hasToken reports whether any of the comma separated header values contains
+// token, ignoring case.
+func hasToken(values []string, token string) bool {
+	for _, v := range values {
+		for part := range strings.SplitSeq(v, ",") {
+			if strings.EqualFold(strings.TrimSpace(part), token) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // rewrite builds the upstream request. The host that was authorized becomes

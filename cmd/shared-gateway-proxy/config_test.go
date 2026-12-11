@@ -89,6 +89,13 @@ func TestParseConfigErrors(t *testing.T) {
 		{name: "service by name", args: with("-service-addr=gateway:443"), want: errBadFlag},
 		{name: "udp port out of range", args: with("-udp-port=70000"), want: errBadFlag},
 		{name: "bad number in environment", args: required, env: map[string]string{"SGP_UDP_PORT": "x"}, want: errBadFlag},
+		{name: "zero cert reload interval", args: with("-cert-reload-interval=0"), want: errBadFlag},
+		{name: "negative cert reload interval", args: with("-cert-reload-interval=-1s"), want: errBadFlag},
+		{
+			name: "zero cert reload interval in environment", args: required,
+			env: map[string]string{"SGP_CERT_RELOAD_INTERVAL": "0s"}, want: errBadFlag,
+		},
+		{name: "negative shutdown timeout", args: with("-shutdown-timeout=-1s"), want: errBadFlag},
 		{name: "stray argument", args: with("enforce"), want: errBadFlag},
 	}
 	for _, tt := range tests {

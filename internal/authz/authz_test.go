@@ -51,6 +51,31 @@ func TestParseCapability(t *testing.T) {
 		{name: "hosts has a number", values: values(`{"hosts": ["immich.hoge.cc", 1]}`), wantErr: true},
 		{name: "unknown field", values: values(`{"hosts": ["*"], "paths": ["/public"]}`), wantErr: true},
 		{name: "misspelled field", values: values(`{"host": ["immich.hoge.cc"]}`), wantErr: true},
+		{name: "capitalized field", values: values(`{"Hosts": ["immich.hoge.cc"]}`), wantErr: true},
+		{name: "upper case field", values: values(`{"HOSTS": ["*"]}`), wantErr: true},
+		{name: "field with other case next to hosts", values: values(`{"hosts": [], "Hosts": ["*"]}`), wantErr: true},
+		{name: "repeated field", values: values(`{"hosts": ["immich.hoge.cc"], "hosts": ["grafana.hoge.cc"]}`), wantErr: true},
+		{name: "repeated field hiding a bad pattern", values: values(`{"hosts": ["*hoge.cc"], "hosts": ["immich.hoge.cc"]}`), wantErr: true},
+		{name: "repeated field hiding a bad type", values: values(`{"hosts": "*", "hosts": ["immich.hoge.cc"]}`), wantErr: true},
+		{name: "null element", values: values(`{"hosts": ["immich.hoge.cc", null]}`), wantErr: true},
+		{name: "nested array", values: values(`{"hosts": [["immich.hoge.cc"]]}`), wantErr: true},
+		{name: "object element", values: values(`{"hosts": [{"hosts": ["*"]}]}`), wantErr: true},
+		{name: "hosts is an object", values: values(`{"hosts": {"0": "*"}}`), wantErr: true},
+		{name: "empty string pattern", values: values(`{"hosts": [""]}`), wantErr: true},
+		{name: "ip pattern", values: values(`{"hosts": ["10.43.1.10"]}`), wantErr: true},
+		{name: "unterminated", values: values(`{"hosts": ["immich.hoge.cc"]`), wantErr: true},
+		{name: "unterminated array", values: values(`{"hosts": ["immich.hoge.cc"`), wantErr: true},
+		{name: "trailing garbage", values: values(`{"hosts": ["immich.hoge.cc"]}x`), wantErr: true},
+		{
+			name:    "capitalized field next to a valid value",
+			values:  values(`{"hosts": ["immich.hoge.cc"]}`, `{"Hosts": ["grafana.hoge.cc"]}`),
+			wantErr: true,
+		},
+		{
+			name:    "repeated field next to a valid value",
+			values:  values(`{"hosts": ["immich.hoge.cc"]}`, `{"hosts": ["x.hoge.cc"], "hosts": ["y.hoge.cc"]}`),
+			wantErr: true,
+		},
 		{name: "trailing data", values: values(`{"hosts": ["immich.hoge.cc"]} {"hosts": ["*"]}`), wantErr: true},
 		{name: "bad pattern", values: values(`{"hosts": ["immich.hoge.cc", "*hoge.cc"]}`), wantErr: true},
 		{
@@ -122,6 +147,19 @@ func TestAuthorize(t *testing.T) {
 			peer: granted(`{"hosts": ["immich.hoge.cc"]}`, `{"hosts": ["*"], "extra": 1}`),
 			host: "immich.hoge.cc", reason: ReasonInvalidCapability,
 		},
+		{
+			// The well-formed value grants the host, but the capability
+			// as a whole is void.
+			name: "valid value and capitalized field",
+			peer: granted(`{"hosts": ["immich.hoge.cc"]}`, `{"Hosts": ["grafana.hoge.cc"]}`),
+			host: "immich.hoge.cc", reason: ReasonInvalidCapability,
+		},
+		{
+			name: "valid value and repeated field",
+			peer: granted(`{"hosts": ["immich.hoge.cc"]}`, `{"hosts": ["*bad"], "hosts": ["grafana.hoge.cc"]}`),
+			host: "immich.hoge.cc", reason: ReasonInvalidCapability,
+		},
+		{name: "capitalized field only", peer: granted(`{"Hosts": ["*"]}`), host: "immich.hoge.cc", reason: ReasonInvalidCapability},
 		{name: "whois error", whoIsErr: errWhoIs, host: "immich.hoge.cc", reason: ReasonWhoIsFailed},
 		{name: "whois returns nothing", host: "immich.hoge.cc", reason: ReasonWhoIsFailed},
 	}

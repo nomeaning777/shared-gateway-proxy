@@ -4,6 +4,8 @@ package authz
 import (
 	"errors"
 	"net"
+	"net/netip"
+	"strconv"
 	"strings"
 )
 
@@ -26,12 +28,14 @@ var ErrInvalidPattern = errors.New("invalid host pattern")
 // dot are removed and the name is lowercased.
 //
 // Anything that is not a plain DNS name afterwards is rejected, so the value
-// that was authorized is byte for byte the value the upstream routes on.
+// that was authorized is byte for byte the value the upstream routes on. IP
+// literals are rejected too: a TLS client sends no server name for them, so
+// the upstream would not see the host that was authorized.
 func NormalizeHost(hostport string) (string, error) {
 	host := hostport
 	if strings.Contains(hostport, ":") {
-		h, _, err := net.SplitHostPort(hostport)
-		if err != nil {
+		h, port, err := net.SplitHostPort(hostport)
+		if err != nil || !validPort(port) {
 			return "", ErrInvalidHost
 		}
 		host = h
@@ -43,16 +47,44 @@ func NormalizeHost(hostport string) (string, error) {
 	return host, nil
 }
 
+// validPort reports whether port is a decimal port number from 1 to 65535.
+func validPort(port string) bool {
+	if port == "" || !allDigits(port) {
+		return false
+	}
+	n, err := strconv.ParseUint(port, 10, 16)
+	return err == nil && n > 0
+}
+
+func allDigits(s string) bool {
+	for i := range len(s) {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return s != ""
+}
+
 // validName reports whether name is a lowercase DNS name: dot separated,
-// non-empty labels of letters, digits, hyphens and underscores.
+// non-empty labels of letters, digits, hyphens and underscores. Names that
+// are or could be read as an IPv4 address, which is any name whose last label
+// is a number, are not DNS names.
 func validName(name string) bool {
 	if name == "" || len(name) > maxHostLen {
 		return false
 	}
+	last := ""
 	for label := range strings.SplitSeq(name, ".") {
 		if !validLabel(label) {
 			return false
 		}
+		last = label
+	}
+	if allDigits(last) || strings.HasPrefix(last, "0x") {
+		return false
+	}
+	if _, err := netip.ParseAddr(name); err == nil {
+		return false
 	}
 	return true
 }

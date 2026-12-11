@@ -237,7 +237,11 @@ func TestInvalidRequestsAreRejectedInBothModes(t *testing.T) {
 			t.Parallel()
 			h := newHarness(t, harnessOpts{mode: mode, whoIs: grantHosts("*")}, http.HandlerFunc(ok))
 			c := h.client(t, false)
-			for _, host := range []string{"[::1]:443", "app.example.test..", "a b", "*.example.test", "app.example.test,x"} {
+			for _, host := range []string{
+				"[::1]:443", "app.example.test..", "a b", "*.example.test", "app.example.test,x",
+				"127.0.0.1", "127.0.0.1:443", "10.43.1.10", "127.1", "0x7f000001", "[::ffff:127.0.0.1]",
+				hostAllowed + ":", hostAllowed + ":0", hostAllowed + ":65536", hostAllowed + ":https",
+			} {
 				status, _ := get(t, c, "https://"+hostAllowed+"/", func(r *http.Request) { r.Host = host })
 				if status != http.StatusBadRequest {
 					t.Errorf("Host %q: status %d, want 400", host, status)

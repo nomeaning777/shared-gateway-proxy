@@ -86,27 +86,32 @@ var (
 	errNoPeer       = errors.New("whois returned no peer")
 	errTrailingData = errors.New("trailing data after capability value")
 	errNoHosts      = errors.New(`capability value has no "hosts" array`)
+
+	errNotObject      = errors.New("capability value is not an object")
+	errUnknownField   = errors.New("capability value has an unknown field")
+	errDuplicateField = errors.New(`capability value repeats "hosts"`)
+	errHostNotString  = errors.New(`"hosts" has an element that is not a string`)
 )
 
-// rule is one value of the capability: {"hosts": ["a.example.com", "*.example.com"]}.
-type rule struct {
-	Hosts *[]string `json:"hosts"`
-}
+// fieldHosts is the only field of a capability value:
+// {"hosts": ["a.example.com", "*.example.com"]}.
+const fieldHosts = "hosts"
 
 // ParseCapability returns the union of the hosts in every value.
 //
-// It is strict on purpose: a value with an unknown field, a missing "hosts"
-// array or an unsupported pattern fails the whole capability. A field this
+// It is strict on purpose: a value with an unknown, misspelled or repeated
+// field, a missing "hosts" array or an unsupported pattern fails the whole
+// capability, including the values that are well formed. A field this
 // version does not know could be a restriction, and ignoring it would grant
 // more than the ACL author meant.
 func ParseCapability(values [][]byte) (*HostSet, error) {
 	set := &HostSet{}
 	for i, raw := range values {
-		r, err := parseRule(raw)
+		hosts, err := parseRule(raw)
 		if err != nil {
 			return nil, fmt.Errorf("capability value %d: %w", i, err)
 		}
-		for _, pattern := range *r.Hosts {
+		for _, pattern := range hosts {
 			if err := set.Add(pattern); err != nil {
 				return nil, fmt.Errorf("capability value %d: %w: %q", i, err, pattern)
 			}
@@ -115,18 +120,73 @@ func ParseCapability(values [][]byte) (*HostSet, error) {
 	return set, nil
 }
 
-func parseRule(raw []byte) (*rule, error) {
+// parseRule reads one capability value. The object must consist of exactly
+// one "hosts" field, spelled that way, holding an array of strings.
+//
+// It walks the tokens itself instead of decoding into a struct: struct
+// decoding matches field names without regard to case and lets a repeated
+// field replace the earlier one, either of which would let a value through
+// that was not checked as written.
+func parseRule(raw []byte) ([]string, error) {
 	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	var r rule
-	if err := dec.Decode(&r); err != nil {
+	if tok, err := dec.Token(); err != nil {
+		return nil, err
+	} else if tok != json.Delim('{') {
+		return nil, errNotObject
+	}
+
+	var hosts []string
+	seen := false
+	for dec.More() {
+		key, err := dec.Token()
+		if err != nil {
+			return nil, err
+		}
+		if key != fieldHosts {
+			return nil, fmt.Errorf("%w: %q", errUnknownField, key)
+		}
+		if seen {
+			return nil, errDuplicateField
+		}
+		seen = true
+		if hosts, err = parseHosts(dec); err != nil {
+			return nil, err
+		}
+	}
+	if _, err := dec.Token(); err != nil { // the closing brace
 		return nil, err
 	}
 	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
 		return nil, errTrailingData
 	}
-	if r.Hosts == nil {
+	if !seen {
 		return nil, errNoHosts
 	}
-	return &r, nil
+	return hosts, nil
+}
+
+// parseHosts reads the value of "hosts": an array whose elements are all
+// strings.
+func parseHosts(dec *json.Decoder) ([]string, error) {
+	if tok, err := dec.Token(); err != nil {
+		return nil, err
+	} else if tok != json.Delim('[') {
+		return nil, errNoHosts
+	}
+	hosts := []string{}
+	for dec.More() {
+		tok, err := dec.Token()
+		if err != nil {
+			return nil, err
+		}
+		host, ok := tok.(string)
+		if !ok {
+			return nil, errHostNotString
+		}
+		hosts = append(hosts, host)
+	}
+	if _, err := dec.Token(); err != nil { // the closing bracket
+		return nil, err
+	}
+	return hosts, nil
 }
